@@ -26,27 +26,33 @@ main searchType opts = do
     liftIO $ T.putStrLn $ "Enter lines of artist;" <> itemName
     parsedLines <-
         (map (T.splitOn ";") . filter ((/= Just '#') . fmap fst . T.uncons) . T.lines <$> liftIO T.getContents) >>= traverse \case
-            [a, b] -> pure (a, b)
+            x : as -> pure (x, as)
             _ -> exit "parse failure"
-    items <- for parsedLines \(artist, item) ->
+    items <- for parsedLines \(item, artists) ->
         runExceptT @a -- we actually use this monad to indicate success - it's just a way to return early
             ( allPages
                 ( Just \p -> do
                     if p.offset > searchLimit
                         then pure False
-                        else case find (isJust . find (((==) `on` T.toCaseFold) artist) . map (.name) . getResult) p.items of
+                        else case find
+                            ( \x ->
+                                all
+                                    (\a -> isJust . find (((==) `on` T.toCaseFold) a) . map (.name) $ getResult x)
+                                    artists
+                            )
+                            p.items of
                             Just t -> throwError t
                             Nothing -> pure True
                 )
                 ( maybe (exit $ "no " <> itemName <> "s") pure . extractItems
-                    <=< lift . search (T.unwords [item, artist]) [searchType] Nothing Nothing
+                    <=< lift . search (T.unwords $ item : artists) [searchType] Nothing Nothing
                 )
             )
             >>= either
                 pure
                 ( exit
                     . T.unlines
-                    . (("No " <> itemName <> " \"" <> item <> "\" with artist: \"" <> artist <> "\". Found:") :)
+                    . (("No " <> itemName <> " \"" <> item <> "\" with artists: \"" <> T.intercalate "; " artists <> "\". Found:") :)
                     . map (T.intercalate "; " . map (.name) . getResult)
                 )
     playlist <- flip createPlaylist opts . (.id) =<< getMe
